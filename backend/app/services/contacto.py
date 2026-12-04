@@ -7,6 +7,7 @@ from email.message import EmailMessage
 from app.core.config import configuracion
 from app.core.exceptions import ServicioNoDisponible
 from app.schemas.contacto import MensajeContacto
+from app.services.diseno_correos import contacto as disenar_contacto
 
 logger = logging.getLogger(__name__)
 DESTINATARIO = "dotacionestoronto1@gmail.com"
@@ -25,9 +26,7 @@ def enviar_mensaje(datos: MensajeContacto) -> None:
     # El remitente autenticado debe ser la cuenta SMTP; al responder se usa
     # la dirección del visitante. No se coloca información del usuario en Subject.
     mensaje["Reply-To"] = str(datos.correo)
-    mensaje.set_content(
-        f"Nombre: {datos.nombre}\nCorreo: {datos.correo}\n\nMensaje:\n{datos.mensaje}\n"
-    )
+    disenar_contacto(mensaje, datos.nombre, str(datos.correo), datos.mensaje)
 
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15, context=ssl.create_default_context()) as servidor:

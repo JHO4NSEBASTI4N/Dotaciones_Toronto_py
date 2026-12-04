@@ -15,6 +15,7 @@ from app.core.exceptions import ReglaNegocio
 from app.core.security import hashear_password
 from app.models.recuperacion_password import RecuperacionPassword
 from app.models.usuario import Usuario
+from app.services.diseno_correos import recuperacion as disenar_recuperacion
 
 logger = logging.getLogger(__name__)
 MENSAJE = 'Si el correo corresponde a una cuenta habilitada, recibirás un código. Revisa también spam.'
@@ -51,7 +52,7 @@ def enviar_codigo(correo: str, codigo: str):
     mensaje['Subject'] = 'Código para recuperar tu contraseña - Dotaciones Toronto'
     mensaje['From'] = usuario
     mensaje['To'] = correo
-    mensaje.set_content(f'Tu código de recuperación es: {codigo}\n\nCaduca en 10 minutos y solo se puede usar una vez. Si no solicitaste el cambio, ignora este correo. No compartas este código.\n')
+    disenar_recuperacion(mensaje, codigo)
     with smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=15, context=ssl.create_default_context()) as servidor:
         servidor.login(usuario, clave)
         servidor.send_message(mensaje, from_addr=usuario, to_addrs=[correo])

@@ -158,6 +158,7 @@ export default function Registro() {
   const [enviando, setEnviando] = useState(false);
   const [mensajeError, setMensajeError] = useState("");
   const [listo, setListo] = useState(false);
+  const [estadoCorreo, setEstadoCorreo] = useState<"aceptado" | "no_enviado" | "desconocido" | undefined>();
 
   const requisitos = requisitosPassword(formulario.password);
   const errores: Partial<Record<Campo, string>> = {
@@ -194,7 +195,7 @@ export default function Registro() {
     setEnviando(true);
 
     try {
-      await autenticacion.registrar({
+      const resultado = await autenticacion.registrar({
         nombre: f.nombre.trim(),
         correo: f.correo.trim(),
         documento: f.documento || null,
@@ -202,6 +203,7 @@ export default function Registro() {
         direccion: f.direccion.trim() || null,
         password: f.password,
       });
+      setEstadoCorreo(resultado.notificacion_registro);
       setListo(true);
     } catch (error) {
       if (error instanceof ErrorApi && error.estado === 409) {
@@ -230,6 +232,11 @@ export default function Registro() {
             </span>
             <h1>Cuenta creada</h1>
             <p>Ya puedes iniciar sesión con tu correo y contraseña.</p>
+            <p role="status">{estadoCorreo === "aceptado"
+              ? "El servidor de correo aceptó el aviso de registro. Revisa tu bandeja de entrada y spam."
+              : estadoCorreo === "no_enviado"
+                ? "La cuenta fue creada, pero no se pudo enviar el correo informativo. Puedes iniciar sesión normalmente."
+                : "La cuenta fue creada, pero no se pudo confirmar el envío del correo informativo."}</p>
             <Link to="/login" className="registro-boton">
               Ir a iniciar sesión <ArrowRight size={15} />
             </Link>

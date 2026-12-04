@@ -3,7 +3,8 @@ import { api, BASE_URL } from "../services/api";
 import "../assets/style/carga-masiva.css";
 
 type Tipo = "productos" | "inventario" | "usuarios";
-type Resultado = { total: number; validos: number; guardados: number; errores: { fila: number; mensaje: string }[] };
+type Notificacion = { fila: number; correo: string; estado: "aceptado" | "rechazado" | "desconocido" | "no_enviado" };
+type Resultado = { total: number; validos: number; guardados: number; errores: { fila: number; mensaje: string }[]; notificaciones?: Notificacion[] };
 
 export function CargaMasiva({ tipo, alGuardar }: { tipo: Tipo; alGuardar: () => void }) {
   const [abierto, setAbierto] = useState(false);
@@ -32,7 +33,7 @@ export function CargaMasiva({ tipo, alGuardar }: { tipo: Tipo; alGuardar: () => 
   const descripcion = {
     productos: "Cada fila crea un producto nuevo; no actualiza productos existentes.",
     inventario: "Las cantidades se SUMAN al stock. No vuelvas a cargar el mismo archivo o se sumarán otra vez.",
-    usuarios: "No incluyas contraseñas en el Excel. Después de cargar, el administrador puede asignar una contraseña individual o el usuario puede recuperarla desde el login con su correo. Los roles deben existir y estar activos.",
+    usuarios: "No incluyas contraseñas en el Excel. Al confirmar se intentará notificar a cada usuario para que configure su contraseña desde el inicio de sesión. Los roles deben existir y estar activos.",
   }[tipo];
 
   async function descargar() {
@@ -57,7 +58,7 @@ export function CargaMasiva({ tipo, alGuardar }: { tipo: Tipo; alGuardar: () => 
       setResultado(r);
       if (r.errores.length) setMensaje("Corrige los errores indicados y vuelve a validar. No se guardó ninguna fila.");
       else if (guardar) {
-        setMensaje(`Carga completada: ${r.guardados} filas guardadas.${tipo === "usuarios" ? " Asigna una contraseña desde Usuarios o indica a cada persona que la recupere desde el login." : ""}`);
+        setMensaje(`Carga completada: ${r.guardados} filas guardadas.${tipo === "usuarios" && !r.notificaciones ? " No hay información sobre el envío de avisos; revisa la versión del backend." : ""}`);
         setArchivo(null); if (entrada.current) entrada.current.value = "";
         alGuardar();
       } else setMensaje(`${r.validos} filas válidas. Revisa y confirma para guardar.`);
@@ -119,6 +120,22 @@ export function CargaMasiva({ tipo, alGuardar }: { tipo: Tipo; alGuardar: () => 
             </div>
           )}
           {mensaje && <p className="carga-masiva__mensaje" role="status">{mensaje}</p>}
+          {tipo === "usuarios" && resultado?.guardados !== 0 && resultado?.notificaciones && (
+            <div className="carga-masiva__notificaciones" role="status" aria-live="polite">
+              <p><strong>Notificaciones de creación:</strong> {resultado.notificaciones.filter((n) => n.estado === "aceptado").length} aceptadas por el servidor de correo de {resultado.notificaciones.length}. La aceptación no garantiza la entrega.</p>
+              {resultado.notificaciones.some((n) => n.estado !== "aceptado") && (
+                <>
+                  <p>Los usuarios ya fueron creados. No vuelvas a cargar el archivo. Revisa la configuración del correo y avisa a las personas indicadas para que recuperen su contraseña desde el inicio de sesión. Para los resultados desconocidos, confirma primero si recibieron el mensaje.</p>
+                  <ul className="carga-masiva__errores">
+                    {resultado.notificaciones.filter((n) => n.estado !== "aceptado").map((n) => (
+                      <li key={`${n.fila}-${n.correo}`}><strong>Fila {n.fila} — {n.correo}:</strong> {n.estado === "rechazado" ? "rechazado por el servidor" : n.estado === "desconocido" ? "resultado desconocido" : "no enviado"}.</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              <p>Facilita a los usuarios la dirección del sistema. Si no ven el aviso, deben revisar también la carpeta de spam.</p>
+            </div>
+          )}
           {!!resultado?.errores.length && (
             <ul className="carga-masiva__errores">
               {resultado.errores.map((e, i) => <li key={i}><strong>Fila {e.fila}:</strong> {e.mensaje}</li>)}

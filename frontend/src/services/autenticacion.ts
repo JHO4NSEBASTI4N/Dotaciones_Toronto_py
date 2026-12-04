@@ -79,7 +79,7 @@ export const autenticacion = {
     telefono?: string | null;
     direccion?: string | null;
     password: string;
-  }): Promise<Usuario> {
+  }): Promise<Usuario & { notificacion_registro?: "aceptado" | "no_enviado" | "desconocido" }> {
     return auth.registro(datos);
   },
 

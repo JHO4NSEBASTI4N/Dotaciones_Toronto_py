@@ -11,6 +11,7 @@ Importar aqui garantiza que `import app.models` deje el mapeo completo listo.
 
 from app.models.alerta_stock import AlertaStock
 from app.models.carrito import Carrito
+from app.models.categoria_producto import CategoriaProducto
 from app.models.detalle_carrito import DetalleCarrito
 from app.models.detalle_pedido import DetallePedido
 from app.models.descuento import Descuento
@@ -34,6 +35,7 @@ from app.models.venta import Venta
 __all__ = [
     "AlertaStock",
     "Carrito",
+    "CategoriaProducto",
     "DetalleCarrito",
     "DetallePedido",
     "Descuento",

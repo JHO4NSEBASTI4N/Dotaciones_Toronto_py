@@ -16,6 +16,7 @@ from pydantic import EmailStr, TypeAdapter, ValidationError
 
 from app.core.config import configuracion
 from app.core.exceptions import ServicioNoDisponible
+from app.services.diseno_correos import respuesta as disenar_respuesta
 
 logger = logging.getLogger(__name__)
 ASUNTO = 'Nuevo mensaje desde la página de Dotaciones Toronto'
@@ -183,7 +184,7 @@ def responder(uids, version, asunto, texto):
         if len(mensajes) == 1 and original['message_id']:
             mensaje['In-Reply-To'] = original['message_id']
             mensaje['References'] = original['message_id']
-        mensaje.set_content(texto)
+        disenar_respuesta(mensaje, texto)
         servidor = None
         try:
             servidor = smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=15, context=ssl.create_default_context())

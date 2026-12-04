@@ -6,6 +6,7 @@ from app.api.v1.endpoints import (
     auth,
     carrito,
     carga_masiva,
+    categorias_producto,
     contacto,
     correos_admin,
     descuento,
@@ -27,6 +28,7 @@ api_router.include_router(carga_masiva.router, prefix="/cargas-masivas", tags=["
 api_router.include_router(contacto.router, prefix="/contacto", tags=["Contacto"])
 api_router.include_router(correos_admin.router, prefix="/correos-admin", tags=["Correos administrador"])
 api_router.include_router(producto.router, prefix="/productos", tags=["Productos"])
+api_router.include_router(categorias_producto.router, prefix="/categorias-producto", tags=["Categorías de productos"])
 api_router.include_router(inventario.router, prefix="/inventario", tags=["Inventario"])
 api_router.include_router(descuento.router, prefix="/descuentos", tags=["Descuentos"])
 api_router.include_router(carrito.router, prefix="/carrito", tags=["Carrito"])

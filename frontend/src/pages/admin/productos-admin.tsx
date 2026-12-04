@@ -6,7 +6,8 @@ import { CargaMasiva } from "../../components/carga-masiva";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Package, PackageMinus, PackagePlus, Pencil, Plus, RefreshCw, Shirt, Tag, X } from "../../components/iconos";
 
-import { pesos, productos, traerTodo, urlImagenProducto } from "../../services/api";
+import { api, pesos, productos, traerTodo, urlImagenProducto } from "../../services/api";
+import "../../assets/style/categorias-producto.css";
 import { BotonesReportesAdmin } from "../../components/botones-reportes-admin";
 import { contarPorCategoria } from "../../services/analitica-reportes";
 import type { ReporteAdmin } from "../../services/reportes";
@@ -37,6 +38,11 @@ interface Formulario {
   imagen: string;
 }
 
+// Tallas predefinidas para reducir errores al digitarlas.
+const TALLAS_LETRAS = ["XXS", "XS", "S", "M", "L", "XL", "XXL", "XXXL", "4XL", "5XL"];
+const TALLAS_NUMERICAS = Array.from({ length: 61 }, (_, talla) => String(talla));
+const TALLAS_PREDEFINIDAS = new Set([...TALLAS_LETRAS, ...TALLAS_NUMERICAS, "Única"]);
+
 const FORMULARIO_VACIO: Formulario = {
   nombre: "",
   precio: "",
@@ -58,6 +64,13 @@ export default function ProductosAdmin() {
   const [busqueda, setBusqueda] = useState("");
   const [filtroCategoria, setFiltroCategoria] = useState("");
   const [soloInactivos, setSoloInactivos] = useState("");
+  const [categoriasCatalogo, setCategoriasCatalogo] = useState<string[]>([]);
+  const [categoriasAbiertas, setCategoriasAbiertas] = useState(false);
+  const [nombreCategoria, setNombreCategoria] = useState("");
+  const [errorCategorias, setErrorCategorias] = useState("");
+  const [mensajeCategoria, setMensajeCategoria] = useState("");
+  const [cargandoCategorias, setCargandoCategorias] = useState(true);
+  const [guardandoCategoria, setGuardandoCategoria] = useState(false);
 
   const [modalAbierto, setModalAbierto] = useState(false);
   const [editando, setEditando] = useState<Producto | null>(null);
@@ -65,13 +78,18 @@ export default function ProductosAdmin() {
   const [archivoImagen, setArchivoImagen] = useState<File | null>(null);
   const [vistaPrevia, setVistaPrevia] = useState("");
   const [errorImagen, setErrorImagen] = useState("");
+  const [avisoColor, setAvisoColor] = useState("");
   const { tocar, tocarVarios, mostrar, reiniciar } = useCamposTocados();
   const erroresCampos = {
     nombre: validarTextoObligatorio(formulario.nombre, "El nombre", 2, 255),
     categoria: validarTextoObligatorio(formulario.categoria, "La categoría", 1, 100),
     precio: validarMontoPositivo(formulario.precio, "El precio"),
     talla: formulario.talla.length > 255 ? "La talla no puede superar 255 caracteres." : null,
-    color: formulario.color.length > 255 ? "El color no puede superar 255 caracteres." : null,
+    color: formulario.color.length > 255
+      ? "El color no puede superar 255 caracteres."
+      : !editando && formulario.color.trim() && (!/[\p{L}]/u.test(formulario.color) || /[^\p{L}\p{M} ]/u.test(formulario.color))
+        ? "El color solo admite letras y espacios; no se permiten números ni símbolos."
+        : null,
   };
 
   const cargarDatos = useCallback(async () => {
@@ -90,14 +108,47 @@ export default function ProductosAdmin() {
     }
   }, []);
 
+  const cargarCategorias = useCallback(async () => {
+    setCargandoCategorias(true);
+    try {
+      const datos = await api.get<{ items: string[] }>("/categorias-producto", { redirigirEnError: false });
+      setCategoriasCatalogo(datos.items);
+      setErrorCategorias("");
+    } catch (fallo) {
+      setErrorCategorias(fallo instanceof Error ? fallo.message : "No se pudieron cargar las categorías.");
+    } finally {
+      setCargandoCategorias(false);
+    }
+  }, []);
+
   useEffect(() => {
     void cargarDatos();
-  }, [cargarDatos]);
+    void cargarCategorias();
+  }, [cargarDatos, cargarCategorias]);
 
   const categorias = useMemo(
-    () => Array.from(new Set(lista.map((producto) => producto.categoria))).sort(),
-    [lista]
+    () => Array.from(new Set([...categoriasCatalogo, ...lista.map((producto) => producto.categoria).filter(Boolean)])).sort((a, b) => a.localeCompare(b, "es")),
+    [lista, categoriasCatalogo]
   );
+
+  const agregarCategoria = async (evento: FormEvent) => {
+    evento.preventDefault();
+    const nombre = nombreCategoria.trim().replace(/\s+/g, " ");
+    if (!nombre) { setErrorCategorias("Escribe el nombre de la categoría."); return; }
+    setGuardandoCategoria(true);
+    setErrorCategorias("");
+    setMensajeCategoria("");
+    try {
+      await api.post("/categorias-producto", { nombre }, { redirigirEnError: false });
+      setNombreCategoria("");
+      setMensajeCategoria(`Categoría ${nombre} creada.`);
+      await cargarCategorias();
+    } catch (fallo) {
+      setErrorCategorias(fallo instanceof Error ? fallo.message : "No se pudo crear la categoría.");
+    } finally {
+      setGuardandoCategoria(false);
+    }
+  };
 
   const resumen = useMemo(
     () => ({
@@ -169,6 +220,7 @@ export default function ProductosAdmin() {
 
   const abrirNuevo = () => {
     setEditando(null);
+    setAvisoColor("");
     setFormulario(FORMULARIO_VACIO);
     reiniciar();
     setArchivoImagen(null);
@@ -180,6 +232,7 @@ export default function ProductosAdmin() {
 
   const abrirEdicion = (producto: Producto) => {
     setEditando(producto);
+    setAvisoColor("");
     setFormulario({
       nombre: producto.nombre,
       precio: String(Number(producto.precio)),
@@ -322,7 +375,27 @@ export default function ProductosAdmin() {
         }
       />
 
-      <CargaMasiva tipo="productos" alGuardar={() => void cargarDatos()} />
+      <CargaMasiva tipo="productos" alGuardar={() => { void cargarDatos(); void cargarCategorias(); }} />
+
+      <section className="dt-categorias" aria-label="Categorías de productos">
+        <button type="button" className="dt-categorias__cabecera" onClick={() => setCategoriasAbiertas(!categoriasAbiertas)} aria-expanded={categoriasAbiertas} aria-controls="categorias-producto-panel">
+          <span><Tag size={18} /> <strong>Categorías de productos</strong></span>
+          <span>{categoriasAbiertas ? "Ocultar" : "Ver y agregar"}</span>
+        </button>
+        {categoriasAbiertas && <div id="categorias-producto-panel" className="dt-categorias__contenido">
+          <p>Consulta las categorías y agrega las que necesites antes de crear un producto.</p>
+          <form onSubmit={(e) => void agregarCategoria(e)} className="dt-categorias__formulario">
+            <label htmlFor="nueva-categoria">Nombre de la categoría</label>
+            <div><input id="nueva-categoria" value={nombreCategoria} onChange={(e) => setNombreCategoria(e.target.value)} maxLength={100} placeholder="Ejemplo: Pantalones" required />
+            <button type="submit" className="dt-accion-principal" disabled={guardandoCategoria || cargandoCategorias}>{guardandoCategoria ? "Guardando…" : "Agregar categoría"}</button></div>
+          </form>
+          {errorCategorias && <p className="dt-categorias__error" role="alert">{errorCategorias}</p>}
+          {mensajeCategoria && <p className="dt-categorias__exito" role="status">{mensajeCategoria}</p>}
+          {cargandoCategorias ? <p>Cargando categorías…</p> : categorias.length ? <ul className="dt-categorias__lista">{categorias.map((categoria) => <li key={categoria}>{categoria}</li>)}</ul> : <p>Aún no hay categorías disponibles.</p>}
+          {errorCategorias && <button type="button" className="dt-boton-secundario" onClick={() => void cargarCategorias()}>Reintentar consulta</button>}
+        </div>}
+      </section>
+      {errorCategorias && !categoriasAbiertas && <Aviso tipo="error" mensaje={`No se pudieron consultar las categorías: ${errorCategorias}`} onCerrar={() => setCategoriasAbiertas(true)} />}
 
       {error && !modalAbierto && <Aviso tipo="error" mensaje={error} onCerrar={() => setError("")} />}
       {mensaje && <Aviso tipo="exito" mensaje={mensaje} onCerrar={() => setMensaje("")} />}
@@ -518,23 +591,19 @@ export default function ProductosAdmin() {
 
                   <label>
                     Categoría <span>*</span>
-                    <input
-                      list="categorias-producto"
-                      minLength={1}
-                      maxLength={100}
+                    <select
                       value={formulario.categoria}
                       onChange={(e) => { setFormulario({ ...formulario, categoria: e.target.value }); tocar("categoria"); }}
                       onBlur={() => tocar("categoria")}
                       aria-invalid={mostrar("categoria") && Boolean(erroresCampos.categoria)}
                       aria-describedby="producto-categoria-feedback"
                       required
-                    />
+                    >
+                      <option value="">Selecciona una categoría</option>
+                      {editando && formulario.categoria && !categorias.includes(formulario.categoria) && <option value={formulario.categoria}>{formulario.categoria} (actual)</option>}
+                      {categorias.map((categoria) => <option key={categoria} value={categoria}>{categoria}</option>)}
+                    </select>
                     <FeedbackValidacion id="producto-categoria-feedback" error={erroresCampos.categoria} mostrar={mostrar("categoria")} />
-                    <datalist id="categorias-producto">
-                      {categorias.map((categoria) => (
-                        <option key={categoria} value={categoria} />
-                      ))}
-                    </datalist>
                   </label>
 
                   <label>
@@ -555,15 +624,25 @@ export default function ProductosAdmin() {
 
                   <label>
                     Talla
-                    <input
-                      maxLength={255}
+                    <select
                       value={formulario.talla}
                       onChange={(e) => { setFormulario({ ...formulario, talla: e.target.value }); tocar("talla"); }}
                       onBlur={() => tocar("talla")}
                       aria-invalid={mostrar("talla") && Boolean(erroresCampos.talla)}
                       aria-describedby="producto-talla-feedback"
-                      placeholder="S, M, L, XL…"
-                    />
+                    >
+                      <option value="">Sin talla / seleccionar</option>
+                      {editando && editando.talla && !TALLAS_PREDEFINIDAS.has(editando.talla) && (
+                        <option value={editando.talla}>{editando.talla} (talla actual)</option>
+                      )}
+                      <option value="Única">Talla única</option>
+                      <optgroup label="Tallas en letras">
+                        {TALLAS_LETRAS.map((talla) => <option key={talla} value={talla}>{talla}</option>)}
+                      </optgroup>
+                      <optgroup label="Tallas numéricas">
+                        {TALLAS_NUMERICAS.map((talla) => <option key={talla} value={talla}>{talla}</option>)}
+                      </optgroup>
+                    </select>
                     <FeedbackValidacion id="producto-talla-feedback" error={erroresCampos.talla} mostrar={mostrar("talla")} valido="Talla opcional válida." />
                   </label>
 
@@ -572,12 +651,23 @@ export default function ProductosAdmin() {
                     <input
                       maxLength={255}
                       value={formulario.color}
-                      onChange={(e) => { setFormulario({ ...formulario, color: e.target.value }); tocar("color"); }}
+                      onChange={(e) => {
+                        const valor = e.target.value;
+                        tocar("color");
+                        if (!editando && /[^\p{L}\p{M} ]/u.test(valor)) {
+                          setAvisoColor("Solo se permiten letras y espacios; no se agregó el carácter.");
+                          return;
+                        }
+                        setAvisoColor("");
+                        setFormulario({ ...formulario, color: valor });
+                      }}
                       onBlur={() => tocar("color")}
                       aria-invalid={mostrar("color") && Boolean(erroresCampos.color)}
-                      aria-describedby="producto-color-feedback"
+                      aria-describedby="producto-color-feedback producto-color-aviso"
+                      placeholder="Ejemplo: Azul oscuro"
                     />
                     <FeedbackValidacion id="producto-color-feedback" error={erroresCampos.color} mostrar={mostrar("color")} valido="Color opcional válido." />
+                    <small id="producto-color-aviso" role="status">{avisoColor}</small>
                   </label>
 
                   <div className="dt-campo-ancho dt-imagen-producto-campo">

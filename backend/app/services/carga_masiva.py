@@ -1,5 +1,7 @@
 """Validacion y aplicacion atomica de cargas XLSX administrativas."""
 from io import BytesIO
+import math
+import re
 from secrets import token_urlsafe
 from zipfile import ZipFile
 
@@ -21,6 +23,7 @@ from app.repositories.inventario import InventarioRepositorio
 from app.schemas.producto import ProductoCrear
 from app.schemas.usuario import UsuarioCrear
 from app.schemas.inventario import InventarioCrear
+from app.services.notificaciones_usuarios import notificar
 from app.services.inventario import _verificar_alerta
 from app.services.producto import _esta_inhabilitado
 
@@ -48,7 +51,7 @@ def plantilla(tipo: str) -> bytes:
     texto = {
         'productos': 'Obligatorios: nombre y precio. Categoria opcional (General por defecto). Talla, color e imagen opcionales. Cada fila crea un producto nuevo; no incluir nombres existentes.',
         'inventario': 'Obligatorios: id_producto y cantidad positiva a SUMAR. stock_minimo es opcional y se usa solo al crear inventario nuevo. Cada producto debe existir y estar habilitado. No repetir IDs.',
-        'usuarios': 'Obligatorios: nombre, correo e id_rol activo. Documento, telefono y direccion opcionales (guardar como texto para conservar ceros). No poner contrasenas en el Excel. El administrador debe restablecerlas individualmente.',
+        'usuarios': 'Obligatorios: nombre, correo e id_rol activo. Documento, telefono y direccion opcionales (guardar como texto para conservar ceros). No poner contrasenas en el Excel. Al confirmar, se intentara avisar por correo para que cada persona recupere y configure su contrasena.',
     }
     instrucciones['A1'] = texto[tipo]
     instrucciones.column_dimensions['A'].width = 100
@@ -57,6 +60,28 @@ def plantilla(tipo: str) -> bytes:
     salida = BytesIO()
     libro.save(salida)
     return salida.getvalue()
+
+
+def _texto_excel(celda, campo: str):
+    """Convierte enteros seguros; datos con ceros o más de 15 dígitos deben ser texto."""
+    valor = celda.value
+    if valor is None:
+        return None
+    if isinstance(valor, str):
+        return valor.strip()
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        raise ValueError(f'{campo}: usa texto o un número entero; revisa el formato de la celda.')
+    if not math.isfinite(valor) or valor != int(valor):
+        raise ValueError(f'{campo}: no se admiten decimales; escribe el valor como texto.')
+    entero = int(valor)
+    if abs(entero) > 999_999_999_999_999:
+        raise ValueError(f'{campo}: Excel puede redondear valores de más de 15 dígitos; escribe la celda como texto.')
+    texto = str(entero)
+    # Respetar formatos sencillos como 00000000; otros formatos no se adivinan.
+    formato = celda.number_format or ''
+    if entero >= 0 and re.fullmatch(r'0{2,15}', formato):
+        texto = texto.zfill(len(formato))
+    return texto
 
 
 def _leer(tipo: str, contenido: bytes):
@@ -80,8 +105,15 @@ def _leer(tipo: str, contenido: bytes):
             if any(c.data_type == 'f' for c in celdas):
                 resultado.append((numero, None, 'No se permiten formulas en el archivo.'))
             else:
-                valores = [c.value.strip() if isinstance(c.value, str) else c.value for c in celdas]
-                resultado.append((numero, dict(zip(COLUMNAS[tipo], valores)), None))
+                try:
+                    valores = [c.value.strip() if isinstance(c.value, str) else c.value for c in celdas]
+                    if tipo == 'usuarios':
+                        for indice, campo in enumerate(COLUMNAS[tipo]):
+                            if campo in {'documento', 'telefono', 'direccion'}:
+                                valores[indice] = _texto_excel(celdas[indice], campo)
+                    resultado.append((numero, dict(zip(COLUMNAS[tipo], valores)), None))
+                except ValueError as exc:
+                    resultado.append((numero, None, str(exc)))
         libro.close()
     except ReglaNegocio:
         raise
@@ -163,11 +195,12 @@ def validar(tipo, contenido, sesion, bloquear=False):
 
 
 def procesar(tipo, contenido, sesion, guardar, responsable):
+    destinatarios = []
     try:
         validos, errores, total = validar(tipo, contenido, sesion, bloquear=guardar)
         if errores or not guardar:
             return {'total': total, 'validos': len(validos), 'errores': errores, 'guardados': 0}
-        for _, dto in validos:
+        for numero, dto in validos:
             if tipo == 'productos':
                 ProductoRepositorio(sesion).crear(dto)
             elif tipo == 'usuarios':
@@ -176,6 +209,7 @@ def procesar(tipo, contenido, sesion, guardar, responsable):
                 sesion.add(usuario)
                 sesion.flush()
                 sesion.add(UsuarioRol(id_usuario_fk=usuario.id_usuario, id_rol_fk=rol, activo=True))
+                destinatarios.append({'fila': numero, 'nombre': datos.nombre, 'correo': str(datos.correo)})
             else:
                 producto, cantidad, minimo = dto
                 repo = InventarioRepositorio(sesion)
@@ -194,10 +228,23 @@ def procesar(tipo, contenido, sesion, guardar, responsable):
                 minimo_total = max((f.stock_minimo or 0 for f in todas), default=0)
                 _verificar_alerta(repo, fila.id_producto_fk, stock_total, minimo_total)
         sesion.commit()
-        return {'total': total, 'validos': total, 'errores': [], 'guardados': total}
     except IntegrityError:
         sesion.rollback()
         raise ReglaNegocio('No se guardo la carga: un dato ya existe o cambio durante la operacion. Vuelve a validar.')
     except Exception:
         sesion.rollback()
         raise
+
+    # La creación ya fue confirmada; un error de correo no la revierte ni debe
+    # presentarse como una carga fallida. Nunca enviar durante la validación.
+    resultado = {'total': total, 'validos': total, 'errores': [], 'guardados': total}
+    if tipo == 'usuarios':
+        try:
+            resultado['notificaciones'] = notificar(destinatarios)
+        except Exception:
+            # No se conoce si pudo aceptarse alguno. No reintentar automáticamente.
+            resultado['notificaciones'] = [
+                {'fila': d['fila'], 'correo': d['correo'], 'estado': 'desconocido'}
+                for d in destinatarios
+            ]
+    return resultado

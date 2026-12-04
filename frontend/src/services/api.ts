@@ -220,7 +220,7 @@ export const api = {
 export const auth = {
   login: (correo: string, password: string, id_rol?: number) =>
     api.post<TokenSalida>("/auth/login", { correo, password, id_rol }),
-  registro: (datos: UsuarioCrear) => api.post<Usuario>("/auth/registro", datos),
+  registro: (datos: UsuarioCrear) => api.post<Usuario & { notificacion_registro?: "aceptado" | "no_enviado" | "desconocido" }>("/auth/registro", datos),
   yo: (opciones?: OpcionesPeticion) =>
     api.get<UsuarioDetalle>("/auth/yo", opciones),
   misRoles: (opciones?: OpcionesPeticion) =>

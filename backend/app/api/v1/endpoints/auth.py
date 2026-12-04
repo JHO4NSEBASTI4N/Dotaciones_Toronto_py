@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, status
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import ValidationError
 
@@ -14,16 +16,28 @@ from app.schemas.usuario import (
     UsuarioRespuesta,
 )
 from app.services import auth as servicio
+from app.services import correo_registro
 from app.api.v1.endpoints import recuperacion
 
 router = APIRouter()
 router.include_router(recuperacion.router, prefix="/recuperacion", tags=["Recuperacion de contraseña"])
 
 
-@router.post("/registro", response_model=UsuarioRespuesta, status_code=status.HTTP_201_CREATED)
-def registro(datos: UsuarioRegistro, sesion: SesionBD):
-    """Registra un cliente nuevo."""
-    return servicio.registrar(sesion, datos)
+class RegistroRespuesta(UsuarioRespuesta):
+    notificacion_registro: Literal['aceptado', 'no_enviado', 'desconocido']
+
+
+@router.post("/registro", response_model=RegistroRespuesta, status_code=status.HTTP_201_CREATED)
+def registro(datos: UsuarioRegistro, sesion: SesionBD, request: Request):
+    """Guarda primero la cuenta y luego intenta enviar un correo informativo."""
+    usuario = servicio.registrar(sesion, datos)
+    try:
+        resultado_correo = correo_registro.enviar(usuario.nombre, usuario.correo, request.client.host if request.client else 'desconocido')
+    except Exception:
+        # La cuenta ya existe. Nunca señalar que falló el registro por un fallo de aviso.
+        resultado_correo = 'desconocido'
+    respuesta = UsuarioRespuesta.model_validate(usuario).model_dump()
+    return {**respuesta, 'notificacion_registro': resultado_correo}
 
 
 @router.post("/login", response_model=TokenSalida)

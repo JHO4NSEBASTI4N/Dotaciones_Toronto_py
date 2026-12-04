@@ -1,4 +1,5 @@
 from decimal import Decimal
+from unicodedata import category
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -43,6 +44,17 @@ class ProductoBase(BaseModel):
 
 class ProductoCrear(ProductoBase):
     """No incluye id_producto, estado ni inhabilitado: los pone el servidor."""
+
+    @field_validator("color")
+    @classmethod
+    def color_solo_letras(cls, valor: Optional[str]) -> Optional[str]:
+        # Se aplica solo a nuevas creaciones; no altera los productos existentes.
+        if valor is not None and (
+            not any(category(c).startswith("L") for c in valor)
+            or any(c != " " and category(c)[0] not in {"L", "M"} for c in valor)
+        ):
+            raise ValueError("El color solo admite letras y espacios; no se permiten números ni símbolos.")
+        return valor
 
 
 class ProductoActualizar(BaseModel):
